@@ -221,7 +221,9 @@ impl<'a> Str<'a> {
 }
 
 struct Input {
-    text: Rc<str>,
+    /// `None` replays a slice of the original source without copying it.
+    text: Option<Rc<str>>,
+    end: usize,
     pos: usize,
     lex: LexState,
     span: Range<usize>,
@@ -454,7 +456,7 @@ impl<'a> Parser<'a> {
     fn next_token(&mut self) -> Tok {
         loop {
             if let Some(input) = self.inputs.last_mut() {
-                if input.pos >= input.text.len() {
+                if input.pos >= input.end {
                     let input = self.inputs.pop().unwrap();
                     if input.close_env {
                         self.close_user_env(input.span.end);
@@ -462,7 +464,12 @@ impl<'a> Parser<'a> {
                     continue;
                 }
                 let lex = input.lex;
-                let token = lexer::next(&input.text, input.pos, input.text.len(), &mut input.lex);
+                let token = lexer::next(
+                    input.text.as_deref().unwrap_or(self.src),
+                    input.pos,
+                    input.end,
+                    &mut input.lex,
+                );
                 input.pos = token.end;
                 return Tok {
                     kind: token.kind,
@@ -502,12 +509,15 @@ impl<'a> Parser<'a> {
         if token.depth == 0 {
             Str::Src(&self.src[start..end])
         } else {
-            Str::Shared(Rc::clone(&self.inputs[token.depth - 1].text), start, end)
+            match &self.inputs[token.depth - 1].text {
+                Some(text) => Str::Shared(Rc::clone(text), start, end),
+                None => Str::Src(&self.src[start..end]),
+            }
         }
     }
 
     fn span(&self, token: &Tok) -> Range<usize> {
-        if token.depth == 0 {
+        if token.depth == 0 || self.inputs[token.depth - 1].text.is_none() {
             token.start..token.end
         } else {
             self.inputs[token.depth - 1].span.clone()
@@ -516,7 +526,7 @@ impl<'a> Parser<'a> {
 
     fn pop_exhausted(&mut self) {
         while let Some(input) = self.inputs.last() {
-            if input.pos < input.text.len() {
+            if input.pos < input.end {
                 break;
             }
             let input = self.inputs.pop().unwrap();
@@ -530,7 +540,7 @@ impl<'a> Parser<'a> {
     fn cursor(&mut self) -> (Option<Rc<str>>, usize) {
         self.pop_exhausted();
         match self.inputs.last() {
-            Some(input) => (Some(Rc::clone(&input.text)), input.pos),
+            Some(input) => (input.text.clone(), input.pos),
             None => (None, self.pos),
         }
     }
@@ -1307,6 +1317,7 @@ impl<'a> Parser<'a> {
                     self.push_frame(FrameKind::Brace);
                 }
             }
+            Cmd::TexOrPdfString => self.tex_or_pdf_string(name, range),
             Cmd::Invisible => self.skip_args(spec.args),
             Cmd::Symbol(symbol) => self.push_text(Cow::Borrowed(symbol), range),
             Cmd::Accent => {
@@ -1333,6 +1344,50 @@ impl<'a> Parser<'a> {
             Cmd::NoIndent => self.st.para.indent = false,
             Cmd::Special(special) => self.special(token, special, name, range),
         }
+    }
+
+    fn tex_or_pdf_string(&mut self, name: &Str<'a>, range: Range<usize>) {
+        let (rc, pos) = self.cursor();
+        let text = rc.as_deref().unwrap_or(self.src);
+        let end = self.inputs.last().map_or(text.len(), |input| input.end);
+        let text = &text[..end];
+        let args = macro_argument(text, pos, self.st.lex).and_then(|(first, next)| {
+            macro_argument(text, next, self.st.lex).map(|(_, end)| (first, end))
+        });
+        let Some((first, end)) = args else {
+            // Keep malformed input visible without consuming either argument.
+            self.unknown(name, range);
+            return;
+        };
+        let limits = self.limits();
+        if self.inputs.len() >= limits.max_expansion_depth
+            || self.steps >= limits.max_expansion_steps
+            || first.len() > limits.max_expansion_bytes
+        {
+            self.diagnose(D::LimitExceeded, Some("expansion"), range.clone());
+            self.unknown(name, range);
+            return;
+        }
+        self.steps += 1;
+        self.commit(end);
+        if first.is_empty() {
+            return;
+        }
+        // Like a TeX macro parameter, the first argument contributes tokens,
+        // not a new group. Replay its existing storage to preserve source
+        // offsets and avoid copying nested wrappers. Never parse the PDF branch.
+        self.inputs.push(Input {
+            text: rc,
+            pos: first.start,
+            end: first.end,
+            lex: LexState {
+                line_start: false,
+                at_letter: self.st.lex.at_letter,
+            },
+            span: range,
+            synthetic: false,
+            close_env: false,
+        });
     }
 
     /// Consumes a `{` that `peek` found.
@@ -1479,9 +1534,14 @@ impl<'a> Parser<'a> {
             self.unknown(&owned_str(name.trim_start_matches('\\')), range);
             return true;
         }
-        let span = self.inputs.last().map_or(range, |input| input.span.clone());
+        let span = self
+            .inputs
+            .last()
+            .filter(|input| input.text.is_some())
+            .map_or(range, |input| input.span.clone());
         self.inputs.push(Input {
-            text: Rc::from(expansion),
+            end: expansion.len(),
+            text: Some(Rc::from(expansion)),
             pos: 0,
             lex: LexState {
                 line_start: false,
@@ -1831,6 +1891,7 @@ impl<'a> Parser<'a> {
                     let amsmath = class.starts_with("ams");
                     builder.registry = Registry::new(chapters);
                     builder.registry.amsmath |= amsmath;
+                    builder.ams_frontmatter = matches!(class, "amsart" | "amsproc" | "amsbook");
                 }
             }
             Special::UsePackage => {
@@ -2260,6 +2321,34 @@ impl<'a> Parser<'a> {
             }
             return;
         }
+        if name == "abstract" && self.inputs.is_empty() && self.st.phase == Phase::Body {
+            match &mut self.ctx {
+                Ctx::Build(builder) => {
+                    builder.first_abstract.get_or_insert_with(|| range.clone());
+                }
+                Ctx::Read(index)
+                    if index
+                        .early_title
+                        .as_ref()
+                        .is_some_and(|(at, _)| *at == range) =>
+                {
+                    // Resume the original opening after the generated title.
+                    // The replay is not eligible for early-title insertion.
+                    self.inputs.push(Input {
+                        text: None,
+                        pos: range.start,
+                        end: range.end,
+                        lex: self.st.lex,
+                        span: range.clone(),
+                        synthetic: false,
+                        close_env: false,
+                    });
+                    self.make_title(range.start..range.start);
+                    return;
+                }
+                _ => {}
+            }
+        }
         if let Some((class, args)) = commands::environment(&name) {
             self.known_env(&name, class, args, range);
             return;
@@ -2377,9 +2466,14 @@ impl<'a> Parser<'a> {
             );
         }
         let expansion = substitute(&binding.body, &args);
-        let span = self.inputs.last().map_or(range, |i| i.span.clone());
+        let span = self
+            .inputs
+            .last()
+            .filter(|input| input.text.is_some())
+            .map_or(range, |i| i.span.clone());
         self.inputs.push(Input {
-            text: Rc::from(expansion),
+            end: expansion.len(),
+            text: Some(Rc::from(expansion)),
             pos: 0,
             lex: LexState {
                 line_start: false,
@@ -2573,7 +2667,8 @@ impl<'a> Parser<'a> {
         if let Some(end) = user_end {
             // Run the end code inside the environment, then close it.
             self.inputs.push(Input {
-                text: Rc::from(&*end),
+                end: end.len(),
+                text: Some(Rc::from(&*end)),
                 pos: 0,
                 lex: LexState {
                     line_start: false,
@@ -2756,12 +2851,27 @@ impl<'a> Parser<'a> {
     }
 
     fn make_title(&mut self, range: Range<usize>) {
+        if self.inputs.is_empty()
+            && self.st.phase == Phase::Body
+            && let Ctx::Build(builder) = &mut self.ctx
+        {
+            builder
+                .first_make_title
+                .get_or_insert_with(|| range.clone());
+        }
         let Ctx::Read(index) = &self.ctx else {
             // The title block changes no counters: LaTeX resets footnotes
             // after it, and the first pass does not need its text.
             return;
         };
         if self.st.phase != Phase::Body {
+            return;
+        }
+        if index
+            .early_title
+            .as_ref()
+            .is_some_and(|(_, at)| *at == range)
+        {
             return;
         }
         let mut synthetic = format!("\\begin{{{SYNTHETIC_TITLE}}}");
@@ -2774,7 +2884,8 @@ impl<'a> Parser<'a> {
         }
         synthetic.push_str(&format!("\\end{{{SYNTHETIC_TITLE}}}"));
         self.inputs.push(Input {
-            text: Rc::from(synthetic),
+            end: synthetic.len(),
+            text: Some(Rc::from(synthetic)),
             pos: 0,
             lex: LexState {
                 line_start: false,
@@ -3125,7 +3236,8 @@ impl<'a> Parser<'a> {
         let saved_pos = self.pos;
         let saved_lex = self.st.lex;
         self.inputs.push(Input {
-            text: Rc::from(text),
+            end: text.len(),
+            text: Some(Rc::from(text)),
             pos: 0,
             lex: LexState {
                 line_start: false,
@@ -3202,6 +3314,21 @@ fn skip_blank(text: &str, mut pos: usize) -> Option<usize> {
         }
     }
     None
+}
+
+/// Finds one complete macro argument without consuming malformed input.
+fn macro_argument(text: &str, pos: usize, mut lex: LexState) -> Option<(Range<usize>, usize)> {
+    let at = skip_blank(text, pos)?;
+    if text.as_bytes()[at] == b'{' {
+        let end = math::matching(text, at + 1, text.len(), b'{', b'}')?;
+        return Some((at + 1..end, end + 1));
+    }
+    let end = match text.as_bytes()[at] {
+        b'}' | b'%' => return None,
+        b'\\' => lexer::next(text, at, text.len(), &mut lex).name_end,
+        _ => at + text[at..].chars().next()?.len_utf8(),
+    };
+    Some((at..end, end))
 }
 
 fn owned_str<'a>(text: &str) -> Str<'a> {

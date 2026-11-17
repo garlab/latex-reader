@@ -34,6 +34,8 @@ pub enum Event<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tag<'a> {
     /// `\maketitle`: contains `Title`, `Author`, and `Date` in that order.
+    /// In AMS classes, a title preceding a source-ordered abstract is generated
+    /// at the abstract's opening; its events use that zero-width source anchor.
     TitleBlock,
     Title,
     Author,

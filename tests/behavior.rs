@@ -547,3 +547,263 @@ fn author_blocks_keep_names_and_thanks_as_footnotes() {
     );
     assert!(text(source).contains("Equal."));
 }
+
+#[test]
+fn texorpdfstring_headings_keep_math_source_ranges_and_labels() {
+    let source = r"\setcounter{section}{3}
+\section{The \texorpdfstring{$L^q$}{Lq} spectrum}\label{sec:Lq}
+See section \ref{sec:Lq}.";
+    let index = build(source);
+    assert!(index.diagnostics().is_empty(), "{:?}", index.diagnostics());
+    assert_eq!(index.outline()[0].number.as_deref(), Some("4"));
+    assert_eq!(
+        index.outline()[0].title,
+        build(r"\section{The $L^q$ spectrum}").outline()[0].title
+    );
+    let formula = index
+        .events(source)
+        .find(|s| matches!(s.event, Event::Math(_)))
+        .unwrap();
+    assert_eq!(&source[formula.range], "$L^q$");
+    assert_eq!(maths(&index, source)[0].prepared, "L^q");
+    let output = text(source);
+    assert!(output.contains("The $L^q$ spectrum"), "{output}");
+    assert!(output.contains("See section 4."), "{output}");
+    assert!(!output.contains("Lq") && !output.contains("texorpdfstring"));
+}
+
+#[test]
+fn texorpdfstring_selects_tokens_without_adding_a_scope() {
+    let source = r"{\texorpdfstring{\bfseries A \texorpdfstring{$x$}{hidden}}{\unknown{PDF}} B} C
+\texorpdfstring{\def\value{7}}{\def\value{9}}$\value$
+\texorpdfstring{}{hidden} tail \texorpdfstring ab.";
+    let index = build(source);
+    assert!(index.diagnostics().is_empty(), "{:?}", index.diagnostics());
+    let output = text(source);
+    assert!(output.contains("A $x$ B C"), "{output}");
+    assert!(output.contains("tail a."), "{output}");
+    assert!(!output.contains("hidden") && !output.contains("PDF"));
+    let ev = events(&index, source);
+    let end_bold = ev
+        .iter()
+        .position(|s| matches!(s.event, Event::End(TagKind::Style)))
+        .unwrap();
+    assert!(
+        ev[..end_bold]
+            .iter()
+            .any(|s| matches!(&s.event, Event::Text(t) if t.contains('B')))
+    );
+    assert!(
+        ev[end_bold..]
+            .iter()
+            .any(|s| matches!(&s.event, Event::Text(t) if t.contains('C')))
+    );
+    let formulas = maths(&index, source);
+    let binding = formulas[1]
+        .context
+        .bindings()
+        .find(|b| b.name == r"\value")
+        .unwrap();
+    assert_eq!(binding.body, "7");
+}
+
+#[test]
+fn texorpdfstring_works_in_expansions_and_titles() {
+    let source = r"\documentclass{article}
+\newcommand{\spectrum}[1]{\texorpdfstring{$L^{#1}$}{fallback}}
+\title{The \spectrum{q} spectrum}\date{}
+\begin{document}\maketitle
+\section{The \spectrum{2} spectrum}
+\end{document}";
+    let index = build(source);
+    assert!(index.diagnostics().is_empty(), "{:?}", index.diagnostics());
+    let output = text(source);
+    assert!(output.contains("The $L^{q}$ spectrum"), "{output}");
+    assert!(output.contains("The $L^{2}$ spectrum"), "{output}");
+    assert!(!output.contains("fallback"));
+}
+
+#[test]
+fn texorpdfstring_malformed_arguments_and_limits_stay_visible() {
+    for source in [
+        r"\texorpdfstring",
+        r"\texorpdfstring{visible}",
+        r"\texorpdfstring{visible}{unclosed",
+    ] {
+        let index = build(source);
+        assert!(!index.diagnostics().is_empty());
+        assert!(text(source).contains(r"\texorpdfstring"));
+    }
+    for limits in [
+        Limits {
+            max_expansion_depth: 1,
+            ..Limits::default()
+        },
+        Limits {
+            max_expansion_steps: 1,
+            ..Limits::default()
+        },
+        Limits {
+            max_expansion_bytes: 1,
+            ..Limits::default()
+        },
+    ] {
+        let source = r"\texorpdfstring{\texorpdfstring{visible}{fallback}}{outer}";
+        let index = build_with(
+            source,
+            Options {
+                limits,
+                ..Options::default()
+            },
+        );
+        assert!(
+            index
+                .diagnostics()
+                .first()
+                .iter()
+                .any(|d| d.kind == DiagnosticKind::LimitExceeded)
+        );
+        assert!(
+            index
+                .events(source)
+                .any(|s| matches!(s.event, Event::Raw(ref raw) if raw.contains("texorpdfstring")))
+        );
+    }
+}
+
+#[test]
+fn texorpdfstring_windows_match_with_nested_content() {
+    let source = r"\section{The \texorpdfstring{$L^q$}{Lq} spectrum}
+\texorpdfstring{First paragraph with \textbf{bold}.
+
+Second paragraph with \texorpdfstring{$x$}{hidden}.}{discarded}
+
+After the wrapper. \qed
+
+"
+    .repeat(40);
+    let index = assert_windows_match(
+        &source,
+        Options {
+            checkpoint_spacing: 128,
+            ..Options::default()
+        },
+    );
+    assert!(index.checkpoints().len() > 2);
+    assert!(index.diagnostics().is_empty(), "{:?}", index.diagnostics());
+}
+
+#[test]
+fn explicit_qed_renders_a_proof_ending_square() {
+    let source = r"\subsection{Proof}This follows. \qed{} Next. \qedsymbol";
+    let index = build(source);
+    assert!(index.diagnostics().is_empty());
+    let output = text(source);
+    assert!(output.contains("This follows. □ Next. □"), "{output}");
+    let square = index
+        .events(source)
+        .find(|s| matches!(&s.event, Event::Text(t) if t.contains('□')))
+        .unwrap();
+    assert!(source[square.range].contains(r"\qed"));
+}
+
+#[test]
+fn ams_frontmatter_places_one_title_before_the_abstract_and_keeps_offsets() {
+    for class in ["amsart", "amsproc", "amsbook"] {
+        let source = format!(
+            r"\documentclass{{{class}}}
+\title{{A $q$ spectrum}}\author{{A. Writer}}\date{{A date}}
+\begin{{document}}\begin{{abstract}}
+First paragraph $x$.
+
+Second paragraph.
+\end{{abstract}}\maketitle
+\section{{Introduction}}Body.\end{{document}}"
+        );
+        let index = assert_windows_match(
+            &source,
+            Options {
+                checkpoint_spacing: 32,
+                ..Options::default()
+            },
+        );
+        let ev = events(&index, &source);
+        assert!(index.diagnostics().is_empty(), "{:?}", index.diagnostics());
+        let title = ev
+            .iter()
+            .position(|s| matches!(s.event, Event::Start(Tag::TitleBlock)))
+            .unwrap();
+        let abstract_at = ev
+            .iter()
+            .position(|s| matches!(s.event, Event::Start(Tag::Abstract)))
+            .unwrap();
+        let date = ev
+            .iter()
+            .position(|s| matches!(s.event, Event::End(TagKind::Date)))
+            .unwrap();
+        assert!(title < date && date < abstract_at);
+        assert_eq!(
+            ev.iter()
+                .filter(|s| matches!(s.event, Event::Start(Tag::TitleBlock)))
+                .count(),
+            1
+        );
+        let anchor = source.find(r"\begin{abstract}").unwrap();
+        assert_eq!(ev[title].range, anchor..anchor);
+        let formula = ev
+            .iter()
+            .find(|s| matches!(&s.event, Event::Math(m) if m.prepared == "x"))
+            .unwrap();
+        assert_eq!(&source[formula.range.clone()], "$x$");
+        let output = text(&source);
+        assert!(output.contains("First paragraph $x$."), "{output}");
+        assert!(output.contains("Second paragraph."), "{output}");
+        assert!(output.contains("IntroductionBody."), "{output}");
+    }
+}
+
+#[test]
+fn frontmatter_does_not_invent_titles_or_reorder_non_ams_documents() {
+    for source in [
+        r"\documentclass{amsart}\title{Title}\begin{document}\begin{abstract}Abstract.\end{abstract}\end{document}",
+        r"\documentclass{amsart}\begin{document}\begin{abstract}Abstract.\end{abstract}\maketitle\end{document}",
+        r"\documentclass{article}\title{Title}\begin{document}\begin{abstract}Abstract.\end{abstract}\maketitle\end{document}",
+    ] {
+        let index = build(source);
+        let ev = events(&index, source);
+        let abstract_at = ev
+            .iter()
+            .position(|s| matches!(s.event, Event::Start(Tag::Abstract)))
+            .unwrap();
+        assert!(
+            !ev[..abstract_at]
+                .iter()
+                .any(|s| matches!(s.event, Event::Start(Tag::TitleBlock)))
+        );
+    }
+    let source = r"\documentclass{amsart}\title{Title}\begin{document}\maketitle
+\begin{abstract}First.\end{abstract}\begin{abstract}Second.\end{abstract}\end{document}";
+    let index = assert_windows_match(
+        source,
+        Options {
+            checkpoint_spacing: 16,
+            ..Options::default()
+        },
+    );
+    let ev = events(&index, source);
+    let title = ev
+        .iter()
+        .position(|s| matches!(s.event, Event::Start(Tag::TitleBlock)))
+        .unwrap();
+    let abstract_at = ev
+        .iter()
+        .position(|s| matches!(s.event, Event::Start(Tag::Abstract)))
+        .unwrap();
+    assert!(title < abstract_at);
+    assert_eq!(
+        ev.iter()
+            .filter(|s| matches!(s.event, Event::Start(Tag::TitleBlock)))
+            .count(),
+        1
+    );
+}

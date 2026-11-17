@@ -131,13 +131,16 @@ with a peak of 41 MiB for the 37 MB input, including the input string itself.
 
 ## Scope
 
-Supported: the title block and abstract; sectioning; text styles, sizes, and
-alignment hints; lists; quotes; `verbatim`, `lstlisting`, `minted`, and `\verb`;
+Supported: the title block and abstract (including title-before-abstract order
+for AMS classes); sectioning; text styles, sizes, and alignment hints; lists;
+quotes; `verbatim`, `lstlisting`, `minted`, and `\verb`;
 `tabular` with column alignment, `\multicolumn`, and rules; figures and captions;
-theorems from `\newtheorem` and `\theoremstyle`; proofs; footnotes; links;
-`thebibliography`; user commands and environments with optional arguments; and
-inline and display math. Text follows TeX's rules for comments, spaces, and
-paragraphs, with ligatures, accents, and escapes decoded.
+theorems from `\newtheorem` and `\theoremstyle`; proofs and explicit `\qed` markers;
+footnotes; links; `thebibliography`; user commands and environments with optional
+arguments; and inline and display math. Hyperref’s `\texorpdfstring` renders its first argument,
+including math and styles, and skips the PDF-bookmark fallback. Text follows
+TeX's rules for comments, spaces, and paragraphs, with ligatures, accents, and
+escapes decoded.
 
 Not supported: running TeX or loading packages and classes, line and page
 breaking, TikZ and other drawing environments (kept as source), BibTeX

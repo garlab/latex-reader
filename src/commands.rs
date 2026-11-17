@@ -14,6 +14,8 @@ pub(crate) enum Cmd {
     Declare(Style),
     /// The last mandatory argument renders without a marker.
     Transparent,
+    /// Hyperref: typeset the first argument, discard the PDF string.
+    TexOrPdfString,
     /// Produces nothing visible; arguments are consumed.
     Invisible,
     Symbol(&'static str),
@@ -129,6 +131,7 @@ pub(crate) fn command(name: &str) -> Option<Spec> {
         // Wrappers without a visible meaning of their own: the content renders.
         "textnormal" | "textrm" | "textup" | "textmd" | "mbox" | "hbox" | "fbox" | "text"
         | "textmu" | "ignorespaces" => spec(Transparent, "m"),
+        "texorpdfstring" => spec(TexOrPdfString, "mm"),
         "textcolor" | "colorbox" => spec(Transparent, "omm"),
         "fcolorbox" => spec(Transparent, "ommm"),
         "makebox" | "framebox" => spec(Transparent, "oom"),
@@ -245,6 +248,7 @@ pub(crate) fn command(name: &str) -> Option<Spec> {
         "BibTeX" => spec(Symbol("BibTeX"), ""),
         "textendash" => spec(Symbol("–"), ""),
         "textemdash" => spec(Symbol("—"), ""),
+        "qed" | "qedsymbol" => spec(Symbol("□"), ""),
         "textbullet" => spec(Symbol("•"), ""),
         "textperiodcentered" => spec(Symbol("·"), ""),
         "textdegree" => spec(Symbol("°"), ""),

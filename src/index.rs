@@ -119,6 +119,9 @@ pub(crate) struct Builder {
     pub bibliography: HashMap<String, String>,
     pub registry: Registry,
     pub title: [Option<String>; 3],
+    pub ams_frontmatter: bool,
+    pub first_abstract: Option<Range<usize>>,
+    pub first_make_title: Option<Range<usize>>,
     pub graphics_path: Vec<String>,
     pub diagnostics: Diagnostics,
     outline: Vec<OutlineEntry>,
@@ -137,6 +140,9 @@ impl Builder {
             bibliography: HashMap::new(),
             registry: Registry::new(false),
             title: [None, None, None],
+            ams_frontmatter: false,
+            first_abstract: None,
+            first_make_title: None,
             graphics_path: Vec::new(),
             diagnostics: Diagnostics::new(limits.max_diagnostics),
             outline: Vec::new(),
@@ -203,6 +209,9 @@ pub struct Index {
     pub(crate) bibliography: HashMap<String, String>,
     pub(crate) registry: Registry,
     pub(crate) title: [Option<String>; 3],
+    /// AMS front matter: emit the generated title at the abstract's opening
+    /// and suppress the later title command, preserving source-ordered windows.
+    pub(crate) early_title: Option<(Range<usize>, Range<usize>)>,
     graphics_path: Vec<String>,
     diagnostics: Diagnostics,
     outline: Vec<OutlineEntry>,
@@ -242,6 +251,14 @@ pub fn index(source: &str, options: &Options, cancel: &AtomicBool) -> Result<Ind
     };
     let mut builder = *builder;
     builder.store.finish();
+    let early_title = if builder.ams_frontmatter && builder.title[0].is_some() {
+        builder
+            .first_abstract
+            .zip(builder.first_make_title)
+            .filter(|(abstract_range, title)| abstract_range.end <= title.start)
+    } else {
+        None
+    };
     Ok(Index {
         options: builder.options,
         checkpoints: builder.checkpoints,
@@ -250,6 +267,7 @@ pub fn index(source: &str, options: &Options, cancel: &AtomicBool) -> Result<Ind
         bibliography: builder.bibliography,
         registry: builder.registry,
         title: builder.title,
+        early_title,
         graphics_path: builder.graphics_path,
         diagnostics: builder.diagnostics,
         outline: builder.outline,
