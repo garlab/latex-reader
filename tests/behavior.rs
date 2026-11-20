@@ -807,3 +807,40 @@ fn frontmatter_does_not_invent_titles_or_reorder_non_ams_documents() {
         1
     );
 }
+
+#[test]
+fn complete_tikz_pictures_keep_their_source_range_and_scoped_definitions() {
+    let picture = r"\begin  {tikzpicture}\node {\mark};\end{tikzpicture}";
+    let source = format!(
+        r"\begin{{document}}\begin{{figure}}\newcommand{{\mark}}{{A}}{picture}\end{{figure}}
+\begin{{verbatim}}
+{picture}
+\end{{verbatim}}
+\begin{{tikzpicture}}unfinished"
+    );
+    let idx = build(&source);
+    let mut pictures = idx.events(&source).filter_map(|s| match s.event {
+        Event::TikzPicture(raw) => Some((s.range, raw)),
+        _ => None,
+    });
+    let (range, raw) = pictures.next().unwrap();
+    assert_eq!(raw, picture);
+    assert_eq!(&source[range.clone()], picture);
+    assert!(pictures.next().is_none());
+    let context = idx.macro_context(range.start);
+    let prepared = context.source_with_definitions(&raw, 1024).unwrap();
+    assert_eq!(prepared, format!("\\newcommand{{\\mark}}{{A}}\n{picture}"));
+    assert!(
+        context
+            .source_with_definitions(&raw, prepared.len() - 1)
+            .is_none()
+    );
+    assert_eq!(
+        context.source_with_definitions(&raw, prepared.len()),
+        Some(prepared)
+    );
+    assert!(
+        idx.events(&source)
+            .any(|s| matches!(s.event, Event::Raw(raw) if raw.ends_with("unfinished")))
+    );
+}

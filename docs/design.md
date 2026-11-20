@@ -79,7 +79,8 @@ Every command and environment falls into one explicit class in `commands`:
    whose name and argument delimiters stay visible as `Raw` events around the
    parsed arguments. An unknown environment keeps its `\begin` and `\end` lines
    around a parsed body. Environments with non-text content, such as
-   `tikzpicture`, become one `Raw` block. Each adds a diagnostic.
+   `pgfpicture`, become one `Raw` block. Complete `tikzpicture` environments produce a
+   `TikzPicture` event with the figure source and its span.
 
 Adding support means moving a name from the unknown class to another one, with
 a test.

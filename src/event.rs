@@ -21,6 +21,9 @@ pub enum Event<'a> {
     Reference(Reference<'a>),
     Citation(Citation<'a>),
     Image(Image<'a>),
+    /// A complete TikZ picture, including its environment delimiters.
+    /// Use its source offset to look up the local macro context.
+    TikzPicture(Cow<'a, str>),
     /// `\input`, `\include`, or a bibliography file, for the host to resolve.
     Include(Include<'a>),
     Hint(Hint),

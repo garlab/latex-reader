@@ -382,6 +382,27 @@ impl MacroContext {
         self.hash == 0 && !self.incomplete
     }
 
+    /// Prepend the visible command definitions to a fragment for a standalone
+    /// renderer. Returns None for incomplete scopes or if the result exceeds
+    /// the caller's byte budget. Stable order also makes the result cacheable.
+    pub fn source_with_definitions(&self, fragment: &str, max_bytes: usize) -> Option<String> {
+        if self.is_incomplete() || fragment.len() > max_bytes {
+            return None;
+        }
+        let mut bindings: Vec<_> = self.bindings().collect();
+        bindings.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        let mut source = String::new();
+        for definition in bindings.into_iter().filter_map(Binding::katex_definition) {
+            if definition.len() >= max_bytes - fragment.len() - source.len() {
+                return None;
+            }
+            source.push_str(&definition);
+            source.push('\n');
+        }
+        source.push_str(fragment);
+        Some(source)
+    }
+
     /// The visible command bindings, one per name, in no particular order.
     pub fn bindings(&self) -> impl Iterator<Item = &Binding> {
         let store = self.store.as_deref();

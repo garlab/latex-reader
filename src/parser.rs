@@ -2591,11 +2591,26 @@ impl<'a> Parser<'a> {
                 if found.is_none() {
                     self.diagnose(D::UnterminatedEnvironment, Some(name), range.clone());
                 }
-                let raw = format!("\\begin{{{name}}}{}", &text[pos..after]);
+                let raw = (class == EnvClass::RawBlock && body).then(|| {
+                    if rc.is_none()
+                        && self
+                            .src
+                            .get(range.start..pos)
+                            .is_some_and(|s| s.starts_with(r"\begin"))
+                    {
+                        Cow::Borrowed(&self.src[range.start..after])
+                    } else {
+                        Cow::Owned(format!("\\begin{{{name}}}{}", &text[pos..after]))
+                    }
+                });
                 self.commit(after);
-                if class == EnvClass::RawBlock && body {
+                if let Some(raw) = raw {
                     let span = self.make_span(&rc, range.start, after);
                     self.close_inline();
+                    if name == "tikzpicture" && found.is_some() {
+                        self.emit(Event::TikzPicture(raw), span);
+                        return;
+                    }
                     self.emit(
                         Event::Start(Tag::Unsupported {
                             name: Cow::Owned(name.to_owned()),
@@ -2603,7 +2618,7 @@ impl<'a> Parser<'a> {
                         }),
                         span.clone(),
                     );
-                    self.emit(Event::Raw(Cow::Owned(raw)), span.clone());
+                    self.emit(Event::Raw(raw), span.clone());
                     self.emit(Event::End(TagKind::Unsupported), span);
                 }
             }

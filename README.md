@@ -143,7 +143,7 @@ TeX's rules for comments, spaces, and paragraphs, with ligatures, accents, and
 escapes decoded.
 
 Not supported: running TeX or loading packages and classes, line and page
-breaking, TikZ and other drawing environments (kept as source), BibTeX
+breaking, drawing layout (complete TikZ pictures are emitted as source for a renderer), BibTeX
 databases without a `.bbl` file, and redefined `\theequation`. There are no
 pages, so `\pageref` shows its key in brackets.
 
