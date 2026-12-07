@@ -232,6 +232,27 @@ fn references_resolve_forward_and_unresolved_ones_show_their_key() {
 }
 
 #[test]
+fn nameref_stays_source_because_latex_prints_a_title() {
+    // pdfLaTeX prints "See Results, section 1, and section 1." Titles are not
+    // modeled, so \nameref stays visible and diagnosed rather than showing the
+    // number; \autoref and \cref still resolve to it.
+    let source = r"\section{Results}\label{s}
+See \nameref{s}, \autoref{s}, and \cref{s}.";
+    let index = build(source);
+    assert!(text(source).ends_with("See \\nameref{s}, 1, and 1.\n"));
+    let diagnostics: Vec<_> = index
+        .diagnostics()
+        .first()
+        .iter()
+        .map(|d| (d.kind, d.name.as_deref()))
+        .collect();
+    assert_eq!(
+        diagnostics,
+        [(DiagnosticKind::UnknownCommand, Some("nameref"))]
+    );
+}
+
+#[test]
 fn eqnarray_rows_are_rewritten_and_numbered() {
     let source = r"\begin{eqnarray} a &=& b \\ c &<& d \nonumber \end{eqnarray}";
     let index = build(source);
