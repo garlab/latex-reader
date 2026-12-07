@@ -328,7 +328,7 @@ pub(crate) fn command(name: &str) -> Option<Spec> {
         "ref" | "Ref" | "vref" => spec(Special(S::Ref(RefKind::Ref)), ""),
         "eqref" => spec(Special(S::Ref(RefKind::Eqref)), ""),
         "pageref" => spec(Special(S::Ref(RefKind::Page)), ""),
-        "autoref" | "cref" | "Cref" | "nameref" => spec(Special(S::Ref(RefKind::Named)), ""),
+        "autoref" | "cref" | "Cref" => spec(Special(S::Ref(RefKind::Named)), ""),
         "cite" | "citep" | "citet" | "citealp" | "citealt" | "citeauthor" | "citeyear"
         | "parencite" | "textcite" | "autocite" | "footcite" | "Cite" | "Citep" | "Citet" => {
             spec(Special(S::Cite), "")
